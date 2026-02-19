@@ -4,28 +4,24 @@ const cors = require("cors");
 
 const app = express();
 
+// ================= MIDDLEWARE =================
 app.use(cors());
 app.use(express.json());
 
-// ================= DATABASE CONNECTION =================
-
-const db = mysql.createConnection({
+// ================= DATABASE CONNECTION (POOL) =================
+const db = mysql.createPool({
   host: "localhost",
   user: "root",
-  password: "", // your MySQL password
+  password: "", // Add your MySQL password if any
   database: "exam_system",
+  waitForConnections: true,
+  connectionLimit: 10,
+  queueLimit: 0,
 });
 
-db.connect((err) => {
-  if (err) {
-    console.error("Database connection failed:", err);
-  } else {
-    console.log("Connected to MySQL");
-  }
-});
+console.log("Connected to MySQL (Pool)");
 
 // ================= CREATE EXAM =================
-
 app.post("/create-exam", (req, res) => {
   const { examName, subjects } = req.body;
 
@@ -37,27 +33,33 @@ app.post("/create-exam", (req, res) => {
 
   db.query(examQuery, [examName], (err, result) => {
     if (err) {
-      console.error(err);
-      return res.status(500).json({ message: "Error creating exam" });
+      console.error("Error inserting exam:", err);
+      return res.status(500).json({ error: err.message });
     }
 
     const examId = result.insertId;
 
     const subjectQuery =
-      "INSERT INTO exam_subjects (exam_id, subject, marks) VALUES (?, ?, ?)";
+      "INSERT INTO exam_subjects (exam_id, subject, marks) VALUES ?";
 
-    subjects.forEach((sub) => {
-      db.query(subjectQuery, [examId, sub.subject, sub.marks], (err) => {
-        if (err) console.error("Error inserting subject:", err);
-      });
+    const subjectValues = subjects.map((sub) => [
+      examId,
+      sub.subject,
+      sub.marks,
+    ]);
+
+    db.query(subjectQuery, [subjectValues], (err) => {
+      if (err) {
+        console.error("Error inserting subjects:", err);
+        return res.status(500).json({ error: err.message });
+      }
+
+      res.json({ message: "Exam created successfully!" });
     });
-
-    res.json({ message: "Exam created successfully!" });
   });
 });
 
 // ================= GET ALL EXAMS =================
-
 app.get("/get-exams", (req, res) => {
   const query = `
     SELECT 
@@ -72,8 +74,8 @@ app.get("/get-exams", (req, res) => {
 
   db.query(query, (err, results) => {
     if (err) {
-      console.error(err);
-      return res.status(500).json({ message: "Error fetching exams" });
+      console.error("Error fetching exams:", err);
+      return res.status(500).json({ error: err.message });
     }
 
     const exams = {};
@@ -100,25 +102,22 @@ app.get("/get-exams", (req, res) => {
 });
 
 // ================= DELETE EXAM =================
-
 app.delete("/delete-exam/:id", (req, res) => {
   const examId = req.params.id;
 
-  // First delete subjects
   db.query(
     "DELETE FROM exam_subjects WHERE exam_id = ?",
     [examId],
     (err) => {
       if (err) {
-        console.error(err);
-        return res.status(500).json({ message: "Error deleting subjects" });
+        console.error("Error deleting subjects:", err);
+        return res.status(500).json({ error: err.message });
       }
 
-      // Then delete exam
       db.query("DELETE FROM exams WHERE id = ?", [examId], (err) => {
         if (err) {
-          console.error(err);
-          return res.status(500).json({ message: "Error deleting exam" });
+          console.error("Error deleting exam:", err);
+          return res.status(500).json({ error: err.message });
         }
 
         res.json({ message: "Exam deleted successfully!" });
@@ -126,50 +125,60 @@ app.delete("/delete-exam/:id", (req, res) => {
     }
   );
 });
-// ================= UPDATE EXAM =================
 
+// ================= UPDATE EXAM =================
 app.put("/update-exam/:id", (req, res) => {
   const examId = req.params.id;
   const { examName, subjects } = req.body;
 
-  // Update exam name
+  if (!examName || !subjects || subjects.length === 0) {
+    return res.status(400).json({ message: "Invalid update data" });
+  }
+
   db.query(
     "UPDATE exams SET exam_name = ? WHERE id = ?",
     [examName, examId],
     (err) => {
       if (err) {
-        console.error(err);
-        return res.status(500).json({ message: "Error updating exam" });
+        console.error("Error updating exam:", err);
+        return res.status(500).json({ error: err.message });
       }
 
-      // Delete old subjects
       db.query(
         "DELETE FROM exam_subjects WHERE exam_id = ?",
         [examId],
         (err) => {
           if (err) {
-            console.error(err);
-            return res.status(500).json({ message: "Error updating subjects" });
+            console.error("Error deleting old subjects:", err);
+            return res.status(500).json({ error: err.message });
           }
 
-          // Insert updated subjects
           const subjectQuery =
-            "INSERT INTO exam_subjects (exam_id, subject, marks) VALUES (?, ?, ?)";
+            "INSERT INTO exam_subjects (exam_id, subject, marks) VALUES ?";
 
-          subjects.forEach((sub) => {
-            db.query(subjectQuery, [examId, sub.subject, sub.marks]);
+          const subjectValues = subjects.map((sub) => [
+            examId,
+            sub.subject,
+            sub.marks,
+          ]);
+
+          db.query(subjectQuery, [subjectValues], (err) => {
+            if (err) {
+              console.error("Error inserting updated subjects:", err);
+              return res.status(500).json({ error: err.message });
+            }
+
+            res.json({ message: "Exam updated successfully!" });
           });
-
-          res.json({ message: "Exam updated successfully!" });
         }
       );
     }
   );
 });
 
-
 // ================= SERVER START =================
+const PORT = 5000;
 
-app.listen(5000, () => {
-  console.log("Server running on port 5000");
+app.listen(PORT, () => {
+  console.log(`Server running on port ${PORT}`);
 });
